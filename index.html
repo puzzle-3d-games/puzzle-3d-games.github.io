@@ -136,8 +136,13 @@ const FEEL={
   press:.91,      // 押したときの沈み具合。深すぎるとゴムのように軽く見える
   sink:90,        // 沈みきるまでの時間（ミリ秒）
   shade:.72,      // 押している間の暗さ。小さいほど暗く、重く見える
-  vanish:45,      // 離した瞬間から消えるまで（ミリ秒）。待ち時間はなし
-  cut:.8          // この大きさまで縮んだ所で、すぱっと消す（点になるまで縮めない）
+  first:70,       // 押したブロックが消えるまで（ミリ秒）。離した瞬間に動き出す
+  step:66,        // となりへ伝わる最初の間隔（ミリ秒）
+  speedup:.86,    // 1つ伝わるごとに間隔をこの倍率で縮める（小さいほど急に加速する）
+  fastest:26,     // いちばん詰まったときの間隔（ミリ秒）
+  swell:45,       // 伝わった瞬間に、ふくらむ時間（ミリ秒）
+  vanish:115,     // ふくらんだあと、吸いこまれて消える時間（ミリ秒）
+  cut:.3          // この大きさまで縮んだ所で、すぱっと消す
 };
 const $=id=>document.getElementById(id);
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -434,14 +439,47 @@ function groupAt(x,y){
   const r=linked(g,n,f,c);
   return {hit,group:r.group.map(i=>at[i]),crates:r.crates.map(i=>at[i]),ok:r.group.length>=min};
 }
+// 押したブロックから、つながりをたどって何番目に伝わるかを調べ、時間に直す
+function spread(r,all){
+  const step=new Map([[r.hit,0]]),line=[r.hit];
+  while(line.length){
+    const a=line.shift();if(a.kind==='#')continue; // 石は受けるだけで、先へは伝えない
+    for(const b of all)if(!step.has(b)&&Math.abs(Math.abs(a.p.x-b.p.x)+Math.abs(a.p.y-b.p.y)-1)<.01){step.set(b,step.get(a)+1);line.push(b)}
+  }
+  const last=Math.max(...step.values()),at=[0];
+  for(let i=1;i<=last;i++)at[i]=at[i-1]+Math.max(FEEL.fastest,FEEL.step*Math.pow(FEEL.speedup,i-1)); // だんだん速く
+  const scale=[0,2,4,7,9],beat=[];
+  thud(165);
+  for(let i=1;i<=last;i++){ // 伝わるたびに音が上がり、最後だけ少し強く
+    const note=scale[(i-1)%5]+12*Math.floor((i-1)/5);
+    tock(Math.min(1760,330*Math.pow(2,note/12)),at[i]/1000,i===last?.6:.38);
+  }
+  for(let i=0;i<=last&&i<12;i++){const len=i===last?18:9;beat.push(len,Math.max(8,(at[i+1]||0)-at[i]-len))}
+  buzz(beat);
+  return {step,end:{last,time:at,at:at[last]}};
+}
+const easeOutQuad=t=>1-(1-t)*(1-t),easeInCubic=t=>t*t*t;
+function vanish(b,i,end){
+  const id=b.tk=(b.tk||0)+1,hide=()=>{if(b.tk!==id)return;b.mesh.visible=false;b.mesh.scale.setScalar(1);b.dark=false;mood(b,false)};
+  const set=v=>b.mesh.scale.setScalar(v);let from=null;
+  if(!i){ // 押したブロック：ためずに、最初から速く
+    return tween(FEEL.first,t=>{if(b.tk!==id)return;if(from===null)from=b.mesh.scale.x;set(from+(FEEL.cut-from)*easeOutQuad(t))},hide);
+  }
+  const top=1.03+Math.min(.07,i*.01),all=FEEL.swell+FEEL.vanish,k=FEEL.swell/all; // 後ろほど大きくふくらむ
+  tween(all,t=>{
+    if(b.tk!==id)return;
+    if(from===null){from=b.mesh.scale.x;b.dark=false;mood(b,true)} // 伝わった瞬間に明るくなる
+    if(t<k)set(from+(top-from)*easeOutQuad(t/k)); // すっとふくらんで、ゆるむ
+    else set(top+(FEEL.cut-top)*easeInCubic((t-k)/(1-k))); // ゆっくり始まり、加速して消える
+  },hide,end.time[i]);
+}
+let waveEnd=0;
 function pop(r){
   calmDown();
   const all=r.group.concat(r.crates);hist.push(all);
-  for(const b of all){ // 離した瞬間に、全部いっしょに消す
-    b.on=false;b.dark=true;
-    scaleTo(b,FEEL.cut,FEEL.vanish,()=>{b.mesh.visible=false;b.mesh.scale.setScalar(1);b.dark=false;mood(b,false)});
-  }
-  thud(Math.max(120,185-all.length*8));buzz(18); // たくさん消すほど低く重い音
+  const {step,end}=spread(r,all);
+  for(const b of all){b.on=false;b.dark=true;vanish(b,step.get(b),end)}
+  waveEnd=end.at;
   say('');hud();
   if(!alive().length)return win();
   if(!allMoves(board().g,n,min).length){say('もう消せる所がない。「もどす」でやり直そう');$('undo').classList.add('call')}
@@ -455,11 +493,12 @@ const star=on=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l3 6
 function win(){
   const s=STAGES[cur],k=hist.length,st=k<=s.par?3:k<=s.par+2?2:1;
   save.stars[cur]=Math.max(save.stars[cur]||0,st);store();busy=true;const at=cur;
-  [523,659,784,1047].forEach((f,i)=>beep(f,.45+i*.11,.2,.14));
+  const rest=waveEnd/1000; // 伝わりきってからクリアの演出
+  [523,659,784,1047].forEach((f,i)=>beep(f,rest+.4+i*.11,.2,.14));
   setTimeout(()=>{if(cur!==at||alive().length)return;busy=false;
     $('winStars').innerHTML=[1,2,3].map(i=>star(i<=st)).join('');
     $('winText').textContent=st===3?k+'手でクリア！ 目標達成':`${k}手でクリア（星3つは${s.par}手）`;
-    $('next').textContent=cur+1<STAGES.length?'つぎのステージ':'最初のステージへ';$('win').hidden=false;$('next').focus({preventScroll:true})},calm?300:900);
+    $('next').textContent=cur+1<STAGES.length?'つぎのステージ':'最初のステージへ';$('win').hidden=false;$('next').focus({preventScroll:true})},calm?300:850+waveEnd);
 }
 // 1回目：向きだけ教える（回す） / 2回目：押す所を光らせる
 let tipAt=null; // 1回目のヒントを出したときの盤面と答え
