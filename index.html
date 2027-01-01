@@ -81,7 +81,7 @@ footer .pill:disabled{opacity:.4}
   <h2>ステージ</h2><div id="chapters"></div><button class="sub" id="closeList">とじる</button>
 </div></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="three.min.js"></script>
 <script>
 /* ============================================================
    3Dパズル
@@ -241,7 +241,11 @@ function search(g,n,min,width,until){
 
 /* ---------- 4. 3D表示の準備 ---------- */
 const canvas=$('view');
-const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+function fail(t){const e=$('tip');e.textContent=t;e.style.top='45%';throw new Error(t)}
+if(!window.THREE)fail('読みこみに失敗しました。通信を確認して、ページを開き直してください');
+let renderer;
+try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true})}
+catch(e){fail('このブラウザは3D表示（WebGL）に対応していないため、遊べません')}
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
 renderer.outputEncoding=THREE.sRGBEncoding;
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
