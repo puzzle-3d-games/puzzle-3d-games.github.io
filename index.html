@@ -133,12 +133,14 @@ const FEEL={
   turn:1.95,      // 回転の軽さ。大きいほど少ない指の動きで回る
   detent:.38,     // 回し始めの重さと、次の面に吸いつく強さ。0で抵抗なし、1で最大
   start:12,       // 何px動かしたら回転とみなすか（小さいと、指のブレでタップが回転になる）
-  press:.89,      // 押したときの沈み具合
-  lean:.085,      // 押した側へ全体が傾く量
-  squeeze:.8,     // 離した瞬間に、もう一段つぶれる深さ
-  hold:22,        // つぶれて耐える時間（ミリ秒）
-  chain:26,       // となりへ消え広がる間隔（ミリ秒）
-  gap:80          // 連続で消すときの最短間隔（ミリ秒）。早すぎるタップは捨てずに待たせる
+  press:.85,      // 押したときの沈み具合
+  lean:.11,       // 押した側へ全体が傾く量
+  squeeze:.74,    // 離した瞬間に、もう一段つぶれる深さ
+  hold:85,        // つぶれて耐える時間（ミリ秒）。長いほど重い
+  vanish:210,     // 耐えたあと、消えきるまでの時間（ミリ秒）
+  back:300,       // 押した傾きが戻る時間（ミリ秒）
+  chain:55,       // となりへ消え広がる間隔（ミリ秒）
+  gap:170         // 連続で消すときの最短間隔（ミリ秒）。早すぎるタップは捨てずに待たせる
 };
 const $=id=>document.getElementById(id);
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -158,9 +160,9 @@ function tock(f,delay=0,vol=.3){ // 木を軽く叩いたような短い音
   if(save.mute)return;
   try{
     wake();const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
-    o.frequency.setValueAtTime(f*1.7,t);o.frequency.exponentialRampToValueAtTime(f,t+.022);
-    g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+.075);
-    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.09);knock(3200,delay,vol*.5,.014);
+    o.frequency.setValueAtTime(f*1.7,t);o.frequency.exponentialRampToValueAtTime(f,t+.035);
+    g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+.13);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.15);knock(1800,delay,vol*.6,.02);
   }catch(e){}
 }
 function beep(f,delay=0,len=.12,vol=.16,type='triangle'){
@@ -368,9 +370,9 @@ function hud(){
   $('undo').disabled=!hist.length;$('undo').classList.remove('call');
   $('sound').textContent=save.mute?'音 オフ':'音 オン';$('sound').setAttribute('aria-pressed',!save.mute);
 }
-function scaleTo(b,to,ms,end,delay=0){
+function scaleTo(b,to,ms,end,delay=0,curve=ease){
   const id=b.tk=(b.tk||0)+1;let from=null;
-  tween(ms,t=>{if(b.tk!==id)return;if(from===null)from=b.mesh.scale.x;b.mesh.scale.setScalar(from+(to-from)*ease(t))},()=>{if(b.tk===id&&end)end()},delay);
+  tween(ms,t=>{if(b.tk!==id)return;if(from===null)from=b.mesh.scale.x;b.mesh.scale.setScalar(from+(to-from)*curve(t))},()=>{if(b.tk===id&&end)end()},delay);
 }
 let sayT;
 function say(t,ms){clearTimeout(sayT);$('tip').textContent=t;$('tip').hidden=!t;if(ms)sayT=setTimeout(()=>say(STAGES[cur].tip&&!hist.length?STAGES[cur].tip:''),ms)}
@@ -436,11 +438,11 @@ function pop(r){
   const far=b=>Math.abs(b.p.x-r.hit.p.x)+Math.abs(b.p.y-r.hit.p.y); // 触った所から何マス先か
   for(const b of all){
     b.on=false;mood(b,true);
-    // もう一段つぶれる → すっと消える
-    scaleTo(b,FEEL.squeeze,FEEL.hold,()=>scaleTo(b,.001,105,()=>{b.mesh.visible=false;b.mesh.scale.setScalar(1);mood(b,false)}),far(b)*FEEL.chain);
+    // もう一段つぶれる → 耐える → ゆっくり動き出して消える
+    scaleTo(b,FEEL.squeeze,FEEL.hold,()=>scaleTo(b,.001,FEEL.vanish,()=>{b.mesh.visible=false;b.mesh.scale.setScalar(1);mood(b,false)},0,t=>t*t),far(b)*FEEL.chain);
   }
   const steps=[...new Set(all.map(far))].sort((a,b)=>a-b).slice(0,8),beat=[];
-  steps.forEach((d,i)=>{tock(620*Math.pow(1.122,i),d*FEEL.chain/1000,i?.3:.5)});
+  steps.forEach((d,i)=>{tock(400*Math.pow(1.09,i),(FEEL.hold*.5+d*FEEL.chain)/1000,i?.4:.65)});
   steps.forEach((d,i)=>{const len=i?9:16;beat.push(len,Math.max(10,FEEL.chain-len))});buzz(beat);
   say('');hud();
   if(!alive().length)return win();
@@ -494,11 +496,11 @@ canvas.addEventListener('pointerdown',e=>{
   // 触れた瞬間に沈む。消せない所は浅くしか沈まない
   d.press=r.ok?r.group:[r.hit];
   const deep=r.ok?FEEL.press:.965;
-  d.press.forEach(b=>{b.mesh.scale.setScalar((1+deep)/2);scaleTo(b,deep,60);if(r.ok)mood(b,true)}); // 最初の1コマで半分沈める
-  if(!snap){const w=view.s*n/2,a=FEEL.lean*(r.ok?1:.45);leanTo(-(view.cy-d.y)/w*a,(d.x-view.cx)/w*a,60,ease)}
-  knock(2400,0,.16,.016);buzz(r.ok?6:3);
+  d.press.forEach(b=>{b.mesh.scale.setScalar((1+deep)/2);scaleTo(b,deep,110);if(r.ok)mood(b,true)}); // 最初の1コマで半分沈める
+  if(!snap){const w=view.s*n/2,a=FEEL.lean*(r.ok?1:.45);leanTo(-(view.cy-d.y)/w*a,(d.x-view.cx)/w*a,110,ease)}
+  knock(1200,0,.22,.025);buzz(r.ok?6:3);
 });
-const release=d=>{if(!snap)leanTo(0,0,190,settleEase);if(d.press)d.press.forEach(b=>{if(b.on){scaleTo(b,1,110);if(!pulse||!pulse.includes(b))mood(b,false)}});d.press=null;dirty=true};
+const release=d=>{if(!snap)leanTo(0,0,FEEL.back,settleEase);if(d.press)d.press.forEach(b=>{if(b.on){scaleTo(b,1,110);if(!pulse||!pulse.includes(b))mood(b,false)}});d.press=null;dirty=true};
 canvas.addEventListener('pointermove',e=>{
   const d=drag;if(!d||e.pointerId!==d.id)return;
   const dx=e.clientX-d.x,dy=e.clientY-d.y;
@@ -532,7 +534,7 @@ const drop=e=>{
 function tap(d){
   if(drag&&drag.axis||snap&&snap.k)return release(d); // 待つ間に回し始めたら取り消し
   const r=groupAt(d.x,d.y);if(!r||!r.ok)release(d);if(!r)return;
-  if(r.ok){if(!snap)leanTo(0,0,190,settleEase);return pop(r)}
+  if(r.ok){if(!snap)leanTo(0,0,FEEL.back,settleEase);return pop(r)}
   tock(330,0,.35);buzz(18);
   if(r.hit.kind==='#')say('石は、となりの色を消すとこわれる',2200);
   else say(`あと${min-r.group.length}つ必要。回すとつながるかも`,2200);
