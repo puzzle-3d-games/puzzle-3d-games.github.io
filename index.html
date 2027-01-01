@@ -133,14 +133,11 @@ const FEEL={
   turn:1.95,      // 回転の軽さ。大きいほど少ない指の動きで回る
   detent:.38,     // 回し始めの重さと、次の面に吸いつく強さ。0で抵抗なし、1で最大
   start:12,       // 何px動かしたら回転とみなすか（小さいと、指のブレでタップが回転になる）
-  press:.85,      // 押したときの沈み具合
+  press:.82,      // 押したときの沈み具合。重さはここで出す
+  sink:130,       // 沈みきるまでの時間（ミリ秒）。長いほど重い
   lean:.11,       // 押した側へ全体が傾く量
-  squeeze:.74,    // 離した瞬間に、もう一段つぶれる深さ
-  hold:85,        // つぶれて耐える時間（ミリ秒）。長いほど重い
-  vanish:210,     // 耐えたあと、消えきるまでの時間（ミリ秒）
-  back:300,       // 押した傾きが戻る時間（ミリ秒）
-  chain:55,       // となりへ消え広がる間隔（ミリ秒）
-  gap:170         // 連続で消すときの最短間隔（ミリ秒）。早すぎるタップは捨てずに待たせる
+  back:260,       // 押した傾きが戻る時間（ミリ秒）
+  vanish:70       // 離した瞬間から消えきるまで（ミリ秒）。待ち時間はなし
 };
 const $=id=>document.getElementById(id);
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -342,7 +339,7 @@ function board(){const g=Array(n**3).fill('.'),at=[];for(const b of alive()){con
 
 function load(i,removed=[]){
   cur=(i+STAGES.length)%STAGES.length;save.cur=cur;store();
-  const s=STAGES[cur];n=s.n;min=s.min;tweens=[];busy=false;pulse=null;hist=[];drag=null;snap=null;tipAt=null;lastPop=0;
+  const s=STAGES[cur];n=s.n;min=s.min;tweens=[];busy=false;pulse=null;hist=[];drag=null;snap=null;tipAt=null;
   for(const b of blocks){spin.remove(b.mesh);b.mesh.material.dispose()}
   blocks=[];spin.quaternion.identity();tilt.rotation.set(0,0,0);
   const h=(n-1)/2;
@@ -370,9 +367,9 @@ function hud(){
   $('undo').disabled=!hist.length;$('undo').classList.remove('call');
   $('sound').textContent=save.mute?'音 オフ':'音 オン';$('sound').setAttribute('aria-pressed',!save.mute);
 }
-function scaleTo(b,to,ms,end,delay=0,curve=ease){
+function scaleTo(b,to,ms,end,delay=0){
   const id=b.tk=(b.tk||0)+1;let from=null;
-  tween(ms,t=>{if(b.tk!==id)return;if(from===null)from=b.mesh.scale.x;b.mesh.scale.setScalar(from+(to-from)*curve(t))},()=>{if(b.tk===id&&end)end()},delay);
+  tween(ms,t=>{if(b.tk!==id)return;if(from===null)from=b.mesh.scale.x;b.mesh.scale.setScalar(from+(to-from)*ease(t))},()=>{if(b.tk===id&&end)end()},delay);
 }
 let sayT;
 function say(t,ms){clearTimeout(sayT);$('tip').textContent=t;$('tip').hidden=!t;if(ms)sayT=setTimeout(()=>say(STAGES[cur].tip&&!hist.length?STAGES[cur].tip:''),ms)}
@@ -431,19 +428,14 @@ function groupAt(x,y){
   const r=linked(g,n,f,c);
   return {hit,group:r.group.map(i=>at[i]),crates:r.crates.map(i=>at[i]),ok:r.group.length>=min};
 }
-let lastPop=0;
 function pop(r){
-  calmDown();lastPop=performance.now();
+  calmDown();
   const all=r.group.concat(r.crates);hist.push(all);
-  const far=b=>Math.abs(b.p.x-r.hit.p.x)+Math.abs(b.p.y-r.hit.p.y); // 触った所から何マス先か
-  for(const b of all){
+  for(const b of all){ // 離した瞬間に、全部いっしょに消す
     b.on=false;mood(b,true);
-    // もう一段つぶれる → 耐える → ゆっくり動き出して消える
-    scaleTo(b,FEEL.squeeze,FEEL.hold,()=>scaleTo(b,.001,FEEL.vanish,()=>{b.mesh.visible=false;b.mesh.scale.setScalar(1);mood(b,false)},0,t=>t*t),far(b)*FEEL.chain);
+    scaleTo(b,.001,FEEL.vanish,()=>{b.mesh.visible=false;b.mesh.scale.setScalar(1);mood(b,false)});
   }
-  const steps=[...new Set(all.map(far))].sort((a,b)=>a-b).slice(0,8),beat=[];
-  steps.forEach((d,i)=>{tock(400*Math.pow(1.09,i),(FEEL.hold*.5+d*FEEL.chain)/1000,i?.4:.65)});
-  steps.forEach((d,i)=>{const len=i?9:16;beat.push(len,Math.max(10,FEEL.chain-len))});buzz(beat);
+  tock(Math.max(330,520-all.length*25),0,.65);buzz(18); // たくさん消すほど低く重い音
   say('');hud();
   if(!alive().length)return win();
   if(!allMoves(board().g,n,min).length){say('もう消せる所がない。「もどす」でやり直そう');$('undo').classList.add('call')}
@@ -496,8 +488,8 @@ canvas.addEventListener('pointerdown',e=>{
   // 触れた瞬間に沈む。消せない所は浅くしか沈まない
   d.press=r.ok?r.group:[r.hit];
   const deep=r.ok?FEEL.press:.965;
-  d.press.forEach(b=>{b.mesh.scale.setScalar((1+deep)/2);scaleTo(b,deep,110);if(r.ok)mood(b,true)}); // 最初の1コマで半分沈める
-  if(!snap){const w=view.s*n/2,a=FEEL.lean*(r.ok?1:.45);leanTo(-(view.cy-d.y)/w*a,(d.x-view.cx)/w*a,110,ease)}
+  d.press.forEach(b=>{b.mesh.scale.setScalar((1+deep)/2);scaleTo(b,deep,FEEL.sink);if(r.ok)mood(b,true)}); // 最初の1コマで半分沈める
+  if(!snap){const w=view.s*n/2,a=FEEL.lean*(r.ok?1:.45);leanTo(-(view.cy-d.y)/w*a,(d.x-view.cx)/w*a,FEEL.sink,ease)}
   knock(1200,0,.22,.025);buzz(r.ok?6:3);
 });
 const release=d=>{if(!snap)leanTo(0,0,FEEL.back,settleEase);if(d.press)d.press.forEach(b=>{if(b.on){scaleTo(b,1,110);if(!pulse||!pulse.includes(b))mood(b,false)}});d.press=null;dirty=true};
@@ -528,11 +520,10 @@ const drop=e=>{
   }
   if(e.type==='pointercancel')return release(d);
   const hit=groupAt(d.x,d.y);armed=!!(hit&&hit.ok); // iPhoneの「コツッ」はこの直後のクリックで鳴る
-  const wait=Math.max(0,lastPop+FEEL.gap-performance.now());
-  const at=cur;if(wait)setTimeout(()=>{if(cur===at&&!busy)tap(d)},wait);else tap(d);
+  tap(d);
 };
 function tap(d){
-  if(drag&&drag.axis||snap&&snap.k)return release(d); // 待つ間に回し始めたら取り消し
+  if(drag&&drag.axis||snap&&snap.k)return release(d);
   const r=groupAt(d.x,d.y);if(!r||!r.ok)release(d);if(!r)return;
   if(r.ok){if(!snap)leanTo(0,0,FEEL.back,settleEase);return pop(r)}
   tock(330,0,.35);buzz(18);
