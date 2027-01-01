@@ -164,28 +164,7 @@ function tock(f,delay=0,vol=.3){ // 木を軽く叩いたような短い音
     wake();const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
     o.frequency.setValueAtTime(f*1.7,t);o.frequency.exponentialRampToValueAtTime(f,t+.035);
     g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+.13);
-    o.connect(g).connect(master());o.start(t);o.stop(t+.15);knock(1800,delay,vol*.6,.02);
-  }catch(e){}
-}
-// 全部の音をここに集める。重なっても割れないように圧縮する
-function master(){
-  if(!ac.out){const c=ac.createDynamicsCompressor();c.threshold.value=-14;c.ratio.value=6;c.attack.value=.002;c.release.value=.12;const v=ac.createGain();v.gain.value=.6;c.connect(v).connect(ac.destination);ac.out=c}
-  return ac.out;
-}
-// 重い一撃。低い音を、倍音ごとフィルターで「ドッ」と閉じる。倍音があるのでスマホのスピーカーでも低く聞こえる
-function heavyHit(f,delay=0,vol=.7,len=.24){
-  if(save.mute)return;
-  try{
-    wake();const t=ac.currentTime+delay,lp=ac.createBiquadFilter(),g=ac.createGain();
-    lp.type='lowpass';lp.Q.value=1.2;lp.frequency.setValueAtTime(2600,t);lp.frequency.exponentialRampToValueAtTime(420,t+len*.7);
-    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+.003);g.gain.exponentialRampToValueAtTime(.001,t+len);
-    lp.connect(g).connect(master());
-    for(const [type,m,v] of [['sawtooth',1,.9],['square',2,.28],['sine',1,.5],['sine',.5,.3]]){ // .5 は1オクターブ下の支え
-      const o=ac.createOscillator(),a=ac.createGain();o.type=type;a.gain.value=v;
-      o.frequency.setValueAtTime(f*m*1.6,t);o.frequency.exponentialRampToValueAtTime(f*m,t+.04);
-      o.connect(a).connect(lp);o.start(t);o.stop(t+len+.03);
-    }
-    knock(520,delay,vol*1.2,.045);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.15);knock(1500,delay,vol*.6,.02);
   }catch(e){}
 }
 function clunk(){ // 回転が面にはまる音。低めの「カコッ」
@@ -193,8 +172,21 @@ function clunk(){ // 回転が面にはまる音。低めの「カコッ」
   try{
     wake();const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='triangle';
     o.frequency.setValueAtTime(430,t);o.frequency.exponentialRampToValueAtTime(240,t+.025);
-    g.gain.setValueAtTime(.8,t);g.gain.exponentialRampToValueAtTime(.001,t+.08);
-    o.connect(g).connect(master());o.start(t);o.stop(t+.1);knock(520,0,.8,.04);
+    g.gain.setValueAtTime(.45,t);g.gain.exponentialRampToValueAtTime(.001,t+.08);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.1);knock(620,0,.45,.035);
+  }catch(e){}
+}
+function thud(f){ // 石を置いたような「ゴトッ」。倍音を足して、小さいスピーカーでも低く聞こえるようにする
+  if(save.mute)return;
+  try{
+    wake();const t=ac.currentTime;
+    for(const [type,m,v,len] of [['triangle',1,.7,.2],['triangle',2.02,.36,.12],['square',3.01,.07,.06]]){
+      const o=ac.createOscillator(),g=ac.createGain();o.type=type;
+      o.frequency.setValueAtTime(f*m*1.8,t);o.frequency.exponentialRampToValueAtTime(f*m,t+.03);
+      g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+len);
+      o.connect(g).connect(ac.destination);o.start(t);o.stop(t+len+.02);
+    }
+    knock(650,0,.4,.035);
   }catch(e){}
 }
 function beep(f,delay=0,len=.12,vol=.16,type='triangle'){
@@ -204,7 +196,7 @@ function beep(f,delay=0,len=.12,vol=.16,type='triangle'){
     const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
     o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*1.25,t+len);
     g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+len);
-    o.connect(g).connect(master());o.start(t);o.stop(t+len+.02);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+len+.02);
   }catch(e){}
 }
 
@@ -218,7 +210,7 @@ function knock(f,delay=0,vol=.3,len=.045){
     const t=ac.currentTime+delay,src=ac.createBufferSource(),q=ac.createBiquadFilter(),g=ac.createGain();
     src.buffer=hiss;q.type='bandpass';q.frequency.value=f;q.Q.value=3;
     g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+len);
-    src.connect(q).connect(g).connect(master());src.start(t);src.stop(t+len+.01);
+    src.connect(q).connect(g).connect(ac.destination);src.start(t);src.stop(t+len+.01);
   }catch(e){}
 }
 // 振動。Android はこちら。iPhone は、指のタップが標準スイッチ(#tick)を切りかえた時だけ「コツッ」と鳴る。
@@ -466,10 +458,10 @@ function spread(r,all){
   const last=Math.max(...step.values()),at=[0];
   for(let i=1;i<=last;i++)at[i]=at[i-1]+Math.max(FEEL.fastest,FEEL.step*Math.pow(FEEL.speedup,i-1)); // だんだん速く
   const scale=[0,2,4,7,9],beat=[];
-  heavyHit(118,0,1.5,.32);
+  thud(140);
   for(let i=1;i<=last;i++){ // 伝わるたびに音が上がり、最後だけ少し強く
     const note=scale[(i-1)%5]+12*Math.floor((i-1)/5);
-    heavyHit(Math.min(294,123*Math.pow(2,note/12)),at[i]/1000,i===last?.8:.5,i===last?.34:.17);
+    tock(Math.min(1480,277*Math.pow(2,note/12)),at[i]/1000,i===last?.6:.38);
   }
   for(let i=0;i<=last&&i<12;i++){const len=i===last?18:9;beat.push(len,Math.max(8,(at[i+1]||0)-at[i]-len))}
   buzz(beat);
