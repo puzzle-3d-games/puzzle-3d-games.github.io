@@ -167,6 +167,15 @@ function tock(f,delay=0,vol=.3){ // 木を軽く叩いたような短い音
     o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.15);knock(1800,delay,vol*.6,.02);
   }catch(e){}
 }
+function clunk(){ // 回転が面にはまる音。低めの「カコッ」
+  if(save.mute)return;
+  try{
+    wake();const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();o.type='triangle';
+    o.frequency.setValueAtTime(430,t);o.frequency.exponentialRampToValueAtTime(240,t+.025);
+    g.gain.setValueAtTime(.45,t);g.gain.exponentialRampToValueAtTime(.001,t+.08);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.1);knock(620,0,.45,.035);
+  }catch(e){}
+}
 function thud(f){ // 石を置いたような「ゴトッ」。倍音を足して、小さいスピーカーでも低く聞こえるようにする
   if(save.mute)return;
   try{
@@ -415,7 +424,7 @@ const settleEase=t=>{const c=.75,u=t-1;return 1+(c+1)*u*u*u+c*u*u}; // ほんの
 function turnTo(axis,from,k,done){
   const to=k*Math.PI/2,move=Math.abs(to-from),s=snap={axis,k,done,ang:from};
   tween(150+110*Math.min(2,move),t=>{if(snap===s)pose(axis,s.ang=from+(to-from)*settleEase(t))},()=>{
-    if(snap!==s)return;finishSnap();if(move>.15){knock(1700,0,.4);buzz(9)}}); // はまった「カチッ」
+    if(snap!==s)return;finishSnap();if(move>.15){clunk();buzz(9)}}); // はまった「カチッ」
 }
 function finishSnap(){const s=snap;if(!s)return;snap=null;bake(s.axis,s.k);if(s.done)s.done()}
 // 止まりきる前に触られたら、盤面だけ先に確定して動きは続ける（急に飛ばない）
@@ -549,7 +558,7 @@ canvas.addEventListener('pointermove',e=>{
   }
   const was=Math.round(d.raw/(Math.PI/2));
   d.raw=Math.max(-Math.PI,Math.min(Math.PI,((d.axis==='y'?dx:dy)-d.from)/(view.s*n)*FEEL.turn));
-  if(Math.round(d.raw/(Math.PI/2))!==was){knock(1300,0,.14,.025);buzz(4)} // 次の面に切りかわる手ごたえ
+  if(Math.round(d.raw/(Math.PI/2))!==was){knock(560,0,.24,.03);buzz(4)} // 次の面に切りかわる手ごたえ
   d.ang=heavy(d.raw)+d.off;pose(d.axis,d.ang);
 });
 const drop=e=>{
